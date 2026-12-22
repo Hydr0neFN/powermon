@@ -1,0 +1,21 @@
+{
+  "detector": {
+    "source": "constants of src/pulse.h (kMinSwing, kArmSwing, 0.35/0.60 thresholds, kBaselineAlpha, kPeakDecay, kMinGapMs); the input signal is synthetic, not a recording from the meter",
+    "kMinSwing": 12,
+    "kArmSwing": 36,
+    "high": 0.6,
+    "low": 0.35,
+    "alpha": 0.002,
+    "decay": 0.0005,
+    "minGapMs": 15,
+    "sampleMs": 5
+  },
+  "signal": {
+    "source": "invented for the sketch: dark level 180 counts rising to 330, flash of 200 counts, 40 ms every 2 s",
+    "dark": 180,
+    "rise": 150,
+    "flash": 200,
+    "flash_ms": 40,
+    "period_ms": 2000
+  }
+}

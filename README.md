@@ -2,111 +2,68 @@
 
 # powermon
 
-ESP8266 electricity-meter pulse counter -> MQTT -> Home Assistant.
+My electricity meter blinks an LED once per 0.1 Wh. A photodiode watches it, an ESP8266 counts the blinks, shows the watts on a three-digit display and sends watts and kWh to Home Assistant over MQTT.
 
-Replaces the lost `Duco RF Gateway + Power Monitor v1.0` firmware. Rebuilt from
-strings recovered out of a flash dump (`duco-esp-flash.bin`, 2026-09-08) plus the
-hardware notes below. The CC1101/Duco half is not reimplemented.
+It exists because the firmware it replaced (`Duco RF Gateway + Power Monitor v1.0`) had the broker's address compiled in. The broker moved, the source was lost, and there was no way to tell the box. I rebuilt it from strings recovered out of a flash dump (2026-09-08) and my hardware notes, and made the broker a setting. The Duco/CC1101 radio half is not reimplemented.
 
-## At a glance
+> Since 2026-10-27 my own meter is read by an ESP32-C3 SuperMini running the [`c3-port` branch](https://github.com/Hydr0neFN/powermon/tree/c3-port). This branch is the ESP8266 (ESP-12E) version.
 
-| | |
-|---|---|
-| Problem | The broker address was a compile-time constant. The broker moved and the firmware had no way to be told. |
-| What I built | A replacement ESP8266 firmware: photodiode pulse counter on the electricity meter, MQTT to Home Assistant, a 3-digit display, and a web config page. |
-| Meter constant | 0.1 Wh/pulse (10000 imp/kWh) |
-| Stack | ESP8266, Arduino framework, PlatformIO, LittleFS, PubSubClient |
+## Finding a blink in a drifting signal
 
-## Hardware
+The flash seen by the photodiode is small and sits on a dark level that moves with room light and with how the sensor is seated, so a fixed threshold would need retuning. [`src/pulse.h`](src/pulse.h) tracks the dark level with a slow average and the flash height with a peak follower, counts above 60 % of the way between them and re-arms below 35 %. Nothing counts until a flash has stood at least 36 counts clear of the dark level, and two pulses cannot be closer than 15 ms.
 
-| Function   | Pin        | Note |
-|------------|------------|------|
-| Photodiode | `A0`       | analog: the swing across the meter's LED window is too small for a digital input to latch |
-| TM1637 CLK | `D3` GPIO0 | boot-strap pin, must be high at reset -- TM1637 idles high, so this works |
-| TM1637 DIO | `D4` GPIO2 | boot-strap pin, same reasoning |
+![Simulation of the pulse detector: with room light creeping up, all 17 flashes are counted; after a sudden jump only the 4 before it are](docs/img/threshold.png)
 
-## How it works
+The right panel is a real weakness of this branch. The dark level only adapts while the signal is below the re-arm line, so a sudden jump of more than about half the flash height leaves it stuck until the light drops again or the board reboots. The C3 branch treats a "flash" that lasts too long as a lighting change and relearns.
 
-```
-meter LED --> photodiode --> A0 (ADC polled every 5 ms)
-                                 |
-              PulseDetector: baseline, peak follower,
-              hysteresis, min gap 15 ms, arm swing 36
-                                 |
-              one pulse = 0.1 Wh; total = offset + pulses
-                                 |
-              every 10 s: watts averaged over the window
-                                 |
-           +-----------+---------+------------+
-           |           |                      |
-      TM1637      <prefix>/<nodeId>/state   HA discovery
-      3 digits    (JSON)                   (4 sensors)
+## Wiring
+
+| Part | ESP-12E pin | Note |
+|---|---|---|
+| Photodiode | `A0` | analog, because the swing is too small to flip a digital input |
+| TM1637 CLK | `D3` (GPIO0) | a boot strap pin; fine because the TM1637 idles high |
+| TM1637 DIO | `D4` (GPIO2) | same |
+
+## Running it
+
+Put a `data/cfg.json` next to the sources (`data/` is gitignored):
+
+```json
+{"wifiSsid":"...","wifiPass":"...","mqttHost":"broker.local","mqttPort":1883,
+ "mqttUser":"powermon","mqttPass":"...","prefix":"power","nodeId":"powermon",
+ "pulsesPerKwh":10000,"energyOffsetKwh":0}
 ```
 
-`src/pulse.h` derives the threshold from the signal: a slow EWMA tracks the dark
-baseline, a fast-attack/slow-decay peak follower tracks the flash, and the
-trigger points sit between them with hysteresis. `src/main.cpp` polls `A0` every
-5 ms and counts a pulse on each flash after a 30 s warm-up. Every 10 s it
-averages the watts over the window and publishes them.
-
-## Why the old one stopped working
-
-The broker address was a compile-time constant, `<old-broker-ip>`. The broker
-moved to `<new-broker-ip>` and the firmware had no way to be told. This build
-resolves `mqtt_host` at runtime and defaults it to an mDNS name, so an address
-change no longer requires a reflash.
-
-The code comments in `src/` explain the other choices:
-
-- **Signal-derived threshold.** The swing stays below 12 counts in noise (swing
-  must reach 36 to arm) and its DC level drifts with room light, so a fixed
-  threshold would need constant recalibration (`src/pulse.h`).
-- **No count until the swing is established.** Otherwise room-light flicker trips
-  the thresholds; that caused a ~10 kW reading right after boot (`kArmSwing`).
-- **30 s warm-up.** Pulses in the first seconds after boot are not trusted; the
-  display shows `-1` and nothing is published until a real pulse (`kWarmupMs`).
-- **`A0` read every 5 ms, not every 1 ms.** `analogRead()` shares one SAR ADC
-  with the RF calibration; at 1 kHz the receiver missed beacons and the
-  association dropped ~20 s after it formed (`loop()`).
-- **WiFi sleep off, 802.11 disconnect reason logged.** Modem sleep lets the AP
-  age the station out; the reason code separates an AP kick (8), a beacon
-  timeout (200) and a handshake failure (15) (`setup()`).
-- **Keepalive 60 s.** PubSubClient's default is 15 s, enforced at 1.5x; a stalled
-  `loop()` would then cost a reconnect (`mqttConnect()`).
-- **Energy persisted at every 0.01 kWh or every 10 minutes, whichever comes
-  first.** Flash has a finite erase count; a power cut loses at most that much
-  (`energyPersist()`).
-- **Display dark 00:30 to 07:30 local time.** It sits in the bedroom's line of
-  sight; it stays on until SNTP sets the clock (`isNight()`).
-- **No recovery SoftAP.** Reconfigure over USB (`setup()`).
-
-## Config
-
-Held in LittleFS (`/cfg.json`), editable at `http://<device>/` -- broker host,
-port, credentials, topic prefix, pulses-per-kWh, and an energy offset to align
-the counter with the physical meter reading.
-
-## Flashing
-
-```
-pio run -t upload                      # serial, first time
-pio run -t upload -e esp12e_ota        # thereafter
+```bash
+pio run -t uploadfs                              # config, over USB
+pio run -t upload                                # firmware, over USB
+pio run -t upload --upload-port powermon.local   # later updates, over WiFi
 ```
 
-## Repo layout
+After that the same settings are on a web page at `http://powermon.local/`. Set the energy offset to what the physical meter reads and the two agree from then on (changing it restarts the pulse count). Run `uploadfs` again only if you mean it: it also wipes the stored count.
 
-| Path | Content |
-|---|---|
-| `src/main.cpp` | Config, energy, MQTT, web server, `setup()` and `loop()` |
-| `src/pulse.h` | `PulseDetector` |
-| `src/tm1637.h` | TM1637 display driver |
-| `platformio.ini` | PlatformIO environment (`esp12e`) |
+Home Assistant finds four sensors by MQTT discovery: power, energy, sensor signal and WiFi signal. The raw message is `power/powermon/state`, every 10 s:
 
-## Limits and open items
+```json
+{"watts":..,"total_kwh":..,"swing":..,"baseline":..,"rssi":..,"uptime_s":..}
+```
 
-- The CC1101/Duco half is not reimplemented.
-- There is no recovery SoftAP. A wrong WiFi setting is fixed over USB.
+A `swing` under 12 ADC counts means the detector is guessing: move the sensor.
 
-## License
+## Choices that look odd
+
+- **The ADC is read every 5 ms, not every 1 ms.** `analogRead()` shares its converter with the radio calibration. At 1 kHz the WiFi association dropped about 20 s after it formed.
+- **WiFi modem sleep is off.** A sleeping station can keep running and stop answering, and this one is mains powered.
+- **Watts are averaged over 10 s.** A 60 W lamp makes one pulse every six seconds. With no pulse in a window the reading is capped by what that silence allows.
+- **The display shows `-1` after boot** until a trusted pulse arrives: 30 s of warm-up, and nothing is published before then. An unsettled detector once reported about 10 kW.
+- **The display is dark from 00:30 to 07:30** (Central European time) because it can be seen from bed.
+- **The count is saved every 0.01 kWh or 10 minutes**, to spare the flash. A power cut loses at most that.
+- **The disconnect reason is logged.** 802.11 code 8 means the access point let us go, 200 a beacon timeout, 15 a failed handshake; `WiFi.status()` cannot tell them apart.
+- **MQTT keepalive is 60 s,** because with the library's 15 s any stall in `loop()` cost a reconnect.
+- **No fallback access point.** One radio serving both would hurt the link exactly when it is struggling. Fix bad WiFi settings over USB.
+
+## Limits
+
+The web page and OTA have **no password**. Anyone on the network can reconfigure or reflash the board, so keep it on a LAN you trust.
 
 MIT License. See [LICENSE](LICENSE).
