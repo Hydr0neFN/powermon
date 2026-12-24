@@ -4,7 +4,7 @@
 
 我家電表上的 LED 每 0.1 Wh 閃一次。用一顆光電二極體盯著它，ESP8266 數閃了幾下，三位數顯示器顯示瓦數，瓦數和 kWh 透過 MQTT 送進 Home Assistant。
 
-會有這個專案，是因為原本的韌體（`Duco RF Gateway + Power Monitor v1.0`）把 broker 位址寫死在程式裡。broker 搬家了，原始碼又早就不見，根本沒辦法告訴那個盒子新位址。我從 flash dump（2026-09-08）撈出來的字串加上自己的硬體筆記把它重寫一次，broker 改成設定值。Duco/CC1101 無線那一半沒有重做。
+會有這個專案，是因為原本的韌體（`Duco RF Gateway + Power Monitor v1.0`）把 broker 位址寫死在程式裡。後來 broker 換了位址，原始碼卻早就不見了，那個盒子沒辦法改連過去。我從 flash dump（2026-09-08）撈出來的字串加上自己的硬體筆記把它重寫一次，broker 改成設定值。Duco/CC1101 無線那一半沒有重做。
 
 > 2026-10-27 起，我自己的電表改由 ESP32-C3 SuperMini 讀，跑的是 [`c3-port` 分支](https://github.com/Hydr0neFN/powermon/tree/c3-port)。這個分支是 ESP8266（ESP-12E）版。
 
