@@ -4,7 +4,7 @@
 
 My electricity meter blinks an LED once per 0.1 Wh. A photodiode watches it, an ESP8266 counts the blinks, shows the watts on a three-digit display and sends watts and kWh to Home Assistant over MQTT.
 
-It exists because the firmware it replaced (`Duco RF Gateway + Power Monitor v1.0`) had the broker's address compiled in. The broker moved, the source was lost, and there was no way to tell the box. I rebuilt it from strings recovered out of a flash dump (2026-09-08) and my hardware notes, and made the broker a setting. The Duco/CC1101 radio half is not reimplemented.
+It exists because the firmware it replaced (`Duco RF Gateway + Power Monitor v1.0`) had the broker's address compiled in. The broker then moved; with the source no longer available, the box could not be pointed at the new address. I rebuilt it from strings recovered out of a flash dump (2026-09-08) and my hardware notes, and made the broker a setting. The Duco/CC1101 radio half is not reimplemented.
 
 > Since 2026-10-27 my own meter is read by an ESP32-C3 SuperMini running the [`c3-port` branch](https://github.com/Hydr0neFN/powermon/tree/c3-port). This branch is the ESP8266 (ESP-12E) version.
 
